@@ -66,11 +66,14 @@ public class KisStockPriceProvider {
             }
 
             KisPriceOutput output = response.output();
+            BigDecimal price = parseDecimal(output.currentPrice());
+            if (price.signum() <= 0 || output.changeRate() == null || output.changeRate().isBlank()) return Optional.empty();
             return Optional.of(new StockPrice(
                     code,
                     output.stockName() == null || output.stockName().isBlank() ? code : output.stockName(),
-                    parseDecimal(output.currentPrice()),
-                    parseDecimal(output.changeRate())
+                    price,
+                    parseDecimal(output.changeRate()),
+                    StockPrice.Source.KIS
             ));
         } catch (RuntimeException exception) {
             return Optional.empty();

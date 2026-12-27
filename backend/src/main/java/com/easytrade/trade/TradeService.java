@@ -37,8 +37,8 @@ public class TradeService {
     public Trade buy(User loginUser, String stockCode, int quantity) {
         validateQuantity(quantity);
 
-        User user = getUser(loginUser);
         StockPrice stock = getStock(stockCode);
+        User user = getUser(loginUser);
         BigDecimal totalAmount = stock.price().multiply(BigDecimal.valueOf(quantity));
 
         if (user.getBalance().compareTo(totalAmount) < 0) {
@@ -60,8 +60,8 @@ public class TradeService {
     public Trade sell(User loginUser, String stockCode, int quantity) {
         validateQuantity(quantity);
 
-        User user = getUser(loginUser);
         StockPrice stock = getStock(stockCode);
+        User user = getUser(loginUser);
         Holding holding = holdingRepository.findByUserAndStockCode(user, stock.code())
                 .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "보유하지 않은 종목입니다."));
 
@@ -81,13 +81,17 @@ public class TradeService {
     }
 
     private User getUser(User loginUser) {
-        return userRepository.findById(loginUser.getId())
+        return userRepository.findByIdForUpdate(loginUser.getId())
                 .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "사용자 정보를 찾을 수 없습니다."));
     }
 
     private StockPrice getStock(String stockCode) {
-        return stockPriceProvider.findByCode(stockCode)
+        StockPrice stock = stockPriceProvider.findByCode(stockCode)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "종목을 찾을 수 없습니다."));
+        if (stock.price().signum() <= 0 || stock.source() == StockPrice.Source.UNAVAILABLE) {
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "유효한 시세가 없어 거래할 수 없습니다.");
+        }
+        return stock;
     }
 
     private void validateQuantity(int quantity) {

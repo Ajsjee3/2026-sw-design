@@ -18,7 +18,7 @@ server:
 
 app:
   jwt:
-    secret: ${JWT_SECRET:change-this-secret-key-for-local-development-only}
+    secret: ${JWT_SECRET}
     expiration-minutes: ${JWT_EXPIRATION_MINUTES:120}
   kis:
     enabled: ${KIS_ENABLED:false}

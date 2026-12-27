@@ -45,12 +45,13 @@ public class PortfolioController {
                 .map(HoldingResponse::currentValue)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        return new PortfolioResponse(user.getBalance(), stockValue, user.getBalance().add(stockValue), holdings);
+        boolean valuationComplete = holdings.stream().noneMatch(h -> h.priceSource() == StockPrice.Source.UNAVAILABLE);
+        return new PortfolioResponse(user.getBalance(), stockValue, user.getBalance().add(stockValue), holdings, valuationComplete);
     }
 
     private HoldingResponse toResponse(Holding holding) {
         StockPrice stock = stockPriceProvider.findByCode(holding.getStockCode())
-                .orElse(new StockPrice(holding.getStockCode(), holding.getStockName(), BigDecimal.ZERO, BigDecimal.ZERO));
+                .orElse(new StockPrice(holding.getStockCode(), holding.getStockName(), BigDecimal.ZERO, BigDecimal.ZERO, StockPrice.Source.UNAVAILABLE));
 
         BigDecimal currentValue = stock.price().multiply(BigDecimal.valueOf(holding.getQuantity()));
         BigDecimal purchaseValue = holding.getAveragePrice().multiply(BigDecimal.valueOf(holding.getQuantity()));
@@ -67,7 +68,8 @@ public class PortfolioController {
                 stock.price(),
                 currentValue,
                 profitLoss,
-                profitRate
+                profitRate,
+                stock.source()
         );
     }
 
@@ -75,7 +77,8 @@ public class PortfolioController {
             BigDecimal cashBalance,
             BigDecimal stockValue,
             BigDecimal totalAsset,
-            List<HoldingResponse> holdings
+            List<HoldingResponse> holdings,
+            boolean valuationComplete
     ) {
     }
 
@@ -87,7 +90,8 @@ public class PortfolioController {
             BigDecimal currentPrice,
             BigDecimal currentValue,
             BigDecimal profitLoss,
-            BigDecimal profitRate
+            BigDecimal profitRate,
+            StockPrice.Source priceSource
     ) {
     }
 }

@@ -28,8 +28,12 @@ public class StockChartController {
     @GetMapping("/{code}/chart")
     public ChartResponse chart(@PathVariable String code, @RequestParam(defaultValue = "1M") String period) {
         StockPrice stock = stockPriceProvider.findByCode(code)
-                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "종목을 찾을 수 없습니다."));
+                .filter(price -> price.price().signum() > 0)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "유효한 시세를 찾을 수 없습니다."));
 
+        if (!List.of("1D", "1W", "1M", "3M").contains(period)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "지원하지 않는 기간입니다.");
+        }
         int points = switch (period) {
             case "1D" -> 7;
             case "1W" -> 10;
@@ -51,7 +55,7 @@ public class StockChartController {
             chartPoints.add(new ChartPoint(label(period, index + 1), price));
         }
 
-        return new ChartResponse(stock.code(), catalogName(stock), period, chartPoints);
+        return new ChartResponse(stock.code(), catalogName(stock), period, chartPoints, "SYNTHETIC");
     }
 
     private String label(String period, int index) {
@@ -71,7 +75,7 @@ public class StockChartController {
                 .orElse(stock.name());
     }
 
-    public record ChartResponse(String code, String name, String period, List<ChartPoint> points) {
+    public record ChartResponse(String code, String name, String period, List<ChartPoint> points, String source) {
     }
 
     public record ChartPoint(String label, BigDecimal price) {

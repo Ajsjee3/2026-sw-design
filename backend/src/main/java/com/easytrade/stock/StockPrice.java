@@ -6,6 +6,8 @@ public record StockPrice(
         String code,
         String name,
         BigDecimal price,
-        BigDecimal changeRate
+        BigDecimal changeRate,
+        Source source
 ) {
+    public enum Source { MOCK, KIS, UNAVAILABLE }
 }
