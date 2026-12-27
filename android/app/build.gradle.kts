@@ -15,7 +15,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = 1
         versionName = "1.0"
-        val apiBaseUrl = providers.gradleProperty("easytradeApiBaseUrl").orElse("https://easytrade-backend-zrxm.onrender.com/").get()
+        val apiBaseUrl = providers.gradleProperty("easytradeApiBaseUrl").orElse("https://easytrade-backend-zrxm.onrender.com/").get().trimEnd('/') + "/"
         require(apiBaseUrl.endsWith("/") && (apiBaseUrl.startsWith("https://") || apiBaseUrl.startsWith("http://10.0.2.2:")))
         buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
     }
