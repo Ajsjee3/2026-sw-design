@@ -75,9 +75,9 @@ public class WatchlistController {
 
     private WatchlistResponse toResponse(WatchlistItem item) {
         StockPrice stock = stockPriceProvider.findByCode(item.getStockCode())
-                .orElse(new StockPrice(item.getStockCode(), item.getStockName(), BigDecimal.ZERO, BigDecimal.ZERO));
+                .orElse(new StockPrice(item.getStockCode(), item.getStockName(), BigDecimal.ZERO, BigDecimal.ZERO, StockPrice.Source.UNAVAILABLE));
 
-        return new WatchlistResponse(stock.code(), catalogName(stock, item.getStockName()), stock.price(), stock.changeRate());
+        return new WatchlistResponse(stock.code(), catalogName(stock, item.getStockName()), stock.price(), stock.changeRate(), stock.source());
     }
 
     private String catalogName(StockPrice stock) {
@@ -96,7 +96,8 @@ public class WatchlistController {
             String code,
             String name,
             BigDecimal price,
-            BigDecimal changeRate
+            BigDecimal changeRate,
+            StockPrice.Source source
     ) {
     }
 }

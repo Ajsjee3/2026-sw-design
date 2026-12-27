@@ -1,0 +1,59 @@
+name: EasyTrade QA
+on:
+  push:
+    branches: [main, 'qa/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Backend unit tests
+        working-directory: backend
+        run: bash ./gradlew --no-daemon test
+      - name: Local H2 and mock quote HTTP QA
+        run: bash qa/run.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-qa-report
+          path: |
+            qa/results/report.json
+            qa/results/backend.log
+            backend/build/reports/tests/test/
+          if-no-files-found: warn
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Ensure Android API 35 is installed
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Android debug build and JVM tests
+        working-directory: android
+        run: bash ./gradlew --no-daemon -PeasytradeApiBaseUrl=http://10.0.2.2:8081 assembleDebug testDebugUnitTest assembleDebugAndroidTest
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-build-and-test-report
+          path: |
+            android/app/build/outputs/apk/debug/*.apk
+            android/app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: warn

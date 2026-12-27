@@ -62,7 +62,7 @@ public class StockController {
                 .limit(safeLimit)
                 .map(stock -> stockPriceProvider.findByCode(stock.code())
                         .map(price -> withName(price, stock.name()))
-                        .orElseGet(() -> new StockPrice(stock.code(), stock.name(), BigDecimal.ZERO, BigDecimal.ZERO)))
+                        .orElseGet(() -> new StockPrice(stock.code(), stock.name(), BigDecimal.ZERO, BigDecimal.ZERO, StockPrice.Source.UNAVAILABLE)))
                 .toList();
     }
 
@@ -73,6 +73,7 @@ public class StockController {
     ) {
         int safeLimit = Math.max(1, Math.min(limit, 100));
         return marketStocks(null, 100).stream()
+                .filter(stock -> stock.source() != StockPrice.Source.UNAVAILABLE && stock.price().signum() > 0)
                 .sorted((left, right) -> compareByRankingType(type, left, right))
                 .limit(safeLimit)
                 .toList();
@@ -95,6 +96,6 @@ public class StockController {
     }
 
     private StockPrice withName(StockPrice stock, String name) {
-        return new StockPrice(stock.code(), name, stock.price(), stock.changeRate());
+        return new StockPrice(stock.code(), name, stock.price(), stock.changeRate(), stock.source());
     }
 }

@@ -41,8 +41,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.google.gson.Gson
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import okhttp3.OkHttpClient
-import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
@@ -56,7 +56,7 @@ import java.text.NumberFormat
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-private const val API_BASE_URL = "https://easytrade-backend-zrxm.onrender.com/"
+private val API_BASE_URL = BuildConfig.API_BASE_URL
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -125,13 +125,11 @@ interface EasyTradeApi {
 }
 
 object ApiClient {
-    private val logger = HttpLoggingInterceptor().apply { level = HttpLoggingInterceptor.Level.BODY }
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
         .writeTimeout(45, TimeUnit.SECONDS)
         .callTimeout(60, TimeUnit.SECONDS)
-        .addInterceptor(logger)
         .build()
 
     val api: EasyTradeApi = Retrofit.Builder()
@@ -146,8 +144,8 @@ data class RegisterRequest(val name: String, val email: String, val password: St
 data class LoginRequest(val email: String, val password: String)
 data class LoginResponse(val token: String, val user: UserResponse)
 data class UserResponse(val id: Long, val name: String, val email: String, val nickname: String, val balance: BigDecimal)
-data class StockResponse(val code: String, val name: String, val price: BigDecimal, val changeRate: BigDecimal)
-data class ChartResponse(val code: String, val name: String, val period: String, val points: List<ChartPoint>)
+data class StockResponse(val code: String, val name: String, val price: BigDecimal, val changeRate: BigDecimal, val source: String? = null)
+data class ChartResponse(val code: String, val name: String, val period: String, val points: List<ChartPoint>, val source: String? = null)
 data class ChartPoint(val label: String, val price: BigDecimal)
 data class TradeRequest(val stockCode: String, val quantity: Int)
 data class TradeResponse(
@@ -165,6 +163,7 @@ data class PortfolioResponse(
     val stockValue: BigDecimal,
     val totalAsset: BigDecimal,
     val holdings: List<HoldingResponse>,
+    val valuationComplete: Boolean? = null,
 )
 data class HoldingResponse(
     val stockCode: String,
@@ -175,6 +174,7 @@ data class HoldingResponse(
     val currentValue: BigDecimal,
     val profitLoss: BigDecimal,
     val profitRate: BigDecimal,
+    val priceSource: String? = null,
 )
 data class ErrorResponse(val message: String?)
 
@@ -228,26 +228,41 @@ class AppState(private val api: EasyTradeApi = ApiClient.api) {
     }
 
     suspend fun loadStock(code: String) = call {
+        if (selectedStock?.code != code) selectedStock = null
         selectedStock = api.stock(auth(), code)
         true
     }
 
     suspend fun loadChart(code: String, period: String) = call {
+        chart = null
         chart = api.chart(auth(), code, period)
         true
     }
 
-    suspend fun buy(code: String, quantity: Int) = call {
+    suspend fun buy(code: String, quantity: Int) = submitTrade {
         api.buy(auth(), TradeRequest(code, quantity))
-        portfolio = api.portfolio(auth())
-        loadTrades()
-        true
     }
 
-    suspend fun sell(code: String, quantity: Int) = call {
+    suspend fun sell(code: String, quantity: Int) = submitTrade {
         api.sell(auth(), TradeRequest(code, quantity))
-        portfolio = api.portfolio(auth())
-        loadTrades()
+    }
+
+    // Once POST has succeeded, a refresh failure must not invite another order.
+    private suspend fun submitTrade(post: suspend () -> TradeResponse) = call {
+        try {
+            post()
+        } catch (e: java.io.IOException) {
+            message = "거래 결과를 확인할 수 없습니다. 재주문 전에 거래내역을 확인하세요."
+            return@call false
+        }
+        try {
+            portfolio = api.portfolio(auth())
+            trades.replace(api.trades(auth()))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            message = "모의 거래 완료. 목록 갱신에 실패했습니다. 거래내역을 다시 확인하세요."
+        }
         true
     }
 
@@ -285,6 +300,8 @@ class AppState(private val api: EasyTradeApi = ApiClient.api) {
         message = ""
         return try {
             block()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             message = parseError(e)
             false
@@ -475,12 +492,9 @@ fun SearchScreen(state: AppState, nav: NavHostController) {
 fun StockDetailScreen(state: AppState, nav: NavHostController, code: String) {
     val scope = rememberCoroutineScope()
     var period by remember { mutableStateOf("1M") }
-    LaunchedEffect(code) {
-        state.loadStock(code)
-        state.loadChart(code, period)
-    }
-    LaunchedEffect(period) { state.loadChart(code, period) }
-    val stock = state.selectedStock
+    LaunchedEffect(code) { state.loadStock(code) }
+    LaunchedEffect(code, period) { state.loadChart(code, period) }
+    val stock = state.selectedStock?.takeIf { it.code == code }
 
     MainScaffold(nav, "") {
         if (stock == null) {
@@ -491,13 +505,13 @@ fun StockDetailScreen(state: AppState, nav: NavHostController, code: String) {
         Text("Code: ${stock.code}", color = Color(0xFF667085))
         Spacer(Modifier.height(18.dp))
         InfoCard {
-            Text("Current Price", color = Color(0xFF667085))
-            Text(formatWon(stock.price), fontSize = 32.sp, fontWeight = FontWeight.Bold)
+            Text("Current Price · " + priceSourceLabel(stock.source), color = Color(0xFF667085))
+            Text(stockPriceText(stock), fontSize = 32.sp, fontWeight = FontWeight.Bold)
             Text(formatRate(stock.changeRate), color = priceColor(stock.changeRate), fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.height(12.dp))
         InfoCard {
-            Text("Chart", color = Color(0xFF667085))
+            Text("Chart · 예시 차트 (실제 과거 시세 아님)", color = Color(0xFF667085))
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ChartPeriodButton("1D", period == "1D", Modifier.weight(1f)) { period = "1D" }
@@ -506,18 +520,20 @@ fun StockDetailScreen(state: AppState, nav: NavHostController, code: String) {
                 ChartPeriodButton("3M", period == "3M", Modifier.weight(1f)) { period = "3M" }
             }
             Spacer(Modifier.height(10.dp))
-            ChartSummary(state.chart)
+            ChartSummary(state.chart?.takeIf { it.code == code && it.period == period })
         }
         Status(state)
         Spacer(Modifier.height(18.dp))
         Row(Modifier.fillMaxWidth()) {
             Button(
+                enabled = stock.price.signum() > 0 && stock.source != "UNAVAILABLE",
                 onClick = { nav.navigate("buy/${stock.code}") },
                 modifier = Modifier.weight(1f),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD92D20)),
             ) { Text("Buy") }
             Spacer(Modifier.width(10.dp))
             Button(
+                enabled = stock.price.signum() > 0 && stock.source != "UNAVAILABLE",
                 onClick = { nav.navigate("sell/${stock.code}") },
                 modifier = Modifier.weight(1f),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF155EEF)),
@@ -615,7 +631,7 @@ fun ChartSummary(chart: ChartResponse?) {
 fun BuyScreen(state: AppState, nav: NavHostController, code: String) {
     val scope = rememberCoroutineScope()
     LaunchedEffect(code) { state.loadStock(code) }
-    state.selectedStock?.let { stock ->
+    state.selectedStock?.takeIf { it.code == code }?.let { stock ->
         TradeForm("Buy Stock", stock, "Confirm Buy", Color(0xFFD92D20), state) { quantity ->
             scope.launch { if (state.buy(stock.code, quantity)) nav.navigate("portfolio") }
         }
@@ -626,7 +642,7 @@ fun BuyScreen(state: AppState, nav: NavHostController, code: String) {
 fun SellScreen(state: AppState, nav: NavHostController, code: String) {
     val scope = rememberCoroutineScope()
     LaunchedEffect(code) { state.loadStock(code); state.loadPortfolio() }
-    state.selectedStock?.let { stock ->
+    state.selectedStock?.takeIf { it.code == code }?.let { stock ->
         val holding = state.portfolio?.holdings?.find { it.stockCode == stock.code }
         TradeForm("Sell Stock", stock, "Confirm Sell", Color(0xFF155EEF), state, "Holding Quantity: ${holding?.quantity ?: 0}주") { quantity ->
             scope.launch { if (state.sell(stock.code, quantity)) nav.navigate("portfolio") }
@@ -648,7 +664,7 @@ fun PortfolioScreen(state: AppState, nav: NavHostController) {
         }
         InfoCard { Text("Cash Balance", color = Color(0xFF667085)); Text(formatWon(portfolio.cashBalance), fontSize = 26.sp, fontWeight = FontWeight.Bold) }
         Spacer(Modifier.height(12.dp))
-        InfoCard { Text("Total Asset", color = Color(0xFF667085)); Text(formatWon(portfolio.totalAsset), fontSize = 26.sp, fontWeight = FontWeight.Bold) }
+        InfoCard { Text("Total Asset", color = Color(0xFF667085)); Text(if (portfolio.valuationComplete == false) "평가 불가 (시세 누락)" else formatWon(portfolio.totalAsset), fontSize = 26.sp, fontWeight = FontWeight.Bold) }
         Spacer(Modifier.height(24.dp))
         Text("Holdings", fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(12.dp))
@@ -704,7 +720,8 @@ fun RankingScreen(state: AppState, nav: NavHostController) {
                     Text(formatRate(stock.changeRate), color = priceColor(stock.changeRate), fontWeight = FontWeight.Bold)
                 }
                 Text(stock.code, color = Color(0xFF667085))
-                Text(formatWon(stock.price))
+                Text(stockPriceText(stock))
+                Text(priceSourceLabel(stock.source), fontSize = 12.sp)
             }
             Spacer(Modifier.height(10.dp))
         }
@@ -758,6 +775,10 @@ fun ReturnScreen(state: AppState, nav: NavHostController) {
             Loading(state)
             return@MainScaffold
         }
+        if (portfolio.valuationComplete == false) {
+            InfoCard { Text("일부 보유 종목의 시세가 없어 전체 수익률을 계산할 수 없습니다.") }
+            return@MainScaffold
+        }
         val profit = portfolio.holdings.fold(BigDecimal.ZERO) { sum, h -> sum.add(h.profitLoss) }
         val invested = portfolio.holdings.fold(BigDecimal.ZERO) { sum, h -> sum.add(h.averagePrice.multiply(BigDecimal.valueOf(h.quantity.toLong()))) }
         val rate = if (invested == BigDecimal.ZERO) BigDecimal.ZERO else profit.multiply(BigDecimal("100")).divide(invested, 2, RoundingMode.HALF_UP)
@@ -789,7 +810,8 @@ fun TradeForm(
         Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text(title, fontSize = 28.sp, fontWeight = FontWeight.Bold)
             Text(stock.name, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Text("Current Price: ${formatWon(stock.price)}", color = Color(0xFF667085))
+            Text("모의거래 · ${priceSourceLabel(stock.source)}", color = Color(0xFF667085))
+            Text("Current Price: ${stockPriceText(stock)}", color = Color(0xFF667085))
             if (extra.isNotBlank()) Text(extra, color = Color(0xFF667085))
             OutlinedTextField(
                 value = quantityText,
@@ -807,7 +829,7 @@ fun TradeForm(
                 },
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = actionColor),
-                enabled = !state.loading,
+                enabled = !state.loading && stock.price.signum() > 0 && stock.source != "UNAVAILABLE",
             ) { Text(action) }
         }
     }
@@ -922,7 +944,8 @@ fun StockCard(stock: StockResponse, onClick: () -> Unit) {
                 Text(stock.code, color = Color(0xFF667085), fontSize = 13.sp)
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text(formatWon(stock.price), fontWeight = FontWeight.Bold)
+                Text(stockPriceText(stock), fontWeight = FontWeight.Bold)
+                Text(priceSourceLabel(stock.source), fontSize = 12.sp)
                 Text(formatRate(stock.changeRate), color = priceColor(stock.changeRate))
             }
         }
@@ -937,12 +960,12 @@ fun HoldingCard(holding: HoldingResponse, onClick: () -> Unit) {
                 Text(holding.stockName, fontWeight = FontWeight.Bold)
                 Text("Qty: ${holding.quantity}", color = Color(0xFF667085))
             }
-            Text(formatRate(holding.profitRate), color = priceColor(holding.profitRate), fontWeight = FontWeight.Bold)
+            Text(if (holding.priceSource == "UNAVAILABLE") "평가 불가" else formatRate(holding.profitRate), color = priceColor(holding.profitRate), fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.height(10.dp))
         Text("Avg: ${formatWon(holding.averagePrice)}", color = Color(0xFF667085))
-        Text("Current: ${formatWon(holding.currentPrice)}", color = Color(0xFF667085))
-        Text("Profit/Loss: ${formatWon(holding.profitLoss)}", color = priceColor(holding.profitLoss), fontWeight = FontWeight.Bold)
+        Text("Current: ${if (holding.priceSource == "UNAVAILABLE") "시세 없음" else formatWon(holding.currentPrice)} · ${priceSourceLabel(holding.priceSource)}", color = Color(0xFF667085))
+        Text(if (holding.priceSource == "UNAVAILABLE") "Profit/Loss: 평가 불가" else "Profit/Loss: ${formatWon(holding.profitLoss)}", color = priceColor(holding.profitLoss), fontWeight = FontWeight.Bold)
     }
 }
 
@@ -969,3 +992,13 @@ fun formatRate(value: BigDecimal): String = "${if (value >= BigDecimal.ZERO) "+"
 
 fun priceColor(value: BigDecimal): Color = if (value >= BigDecimal.ZERO) Color(0xFFD92D20) else Color(0xFF155EEF)
 
+
+internal fun priceSourceLabel(source: String?): String = when (source) {
+    "KIS" -> "KIS 조회 시세"
+    "MOCK" -> "모의 시세"
+    "UNAVAILABLE" -> "시세 없음"
+    else -> "출처 미확인"
+}
+
+internal fun stockPriceText(stock: StockResponse): String =
+    if (stock.source == "UNAVAILABLE" || stock.price.signum() <= 0) "시세 없음" else formatWon(stock.price)

@@ -9,6 +9,7 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.security.MessageDigest;
 import java.util.Base64;
 import java.util.Map;
 
@@ -50,7 +51,7 @@ public class JwtTokenProvider {
     public String getEmail(String token) {
         try {
             String[] parts = token.split("\\.");
-            if (parts.length != 3 || !sign(parts[0] + "." + parts[1]).equals(parts[2])) {
+            if (parts.length != 3 || !MessageDigest.isEqual(sign(parts[0] + "." + parts[1]).getBytes(StandardCharsets.US_ASCII), parts[2].getBytes(StandardCharsets.US_ASCII))) {
                 return null;
             }
 
@@ -61,7 +62,7 @@ public class JwtTokenProvider {
             );
 
             Number expiration = (Number) payload.get("exp");
-            if (expiration == null || expiration.longValue() < Instant.now().getEpochSecond()) {
+            if (expiration == null || expiration.longValue() <= Instant.now().getEpochSecond()) {
                 return null;
             }
 
