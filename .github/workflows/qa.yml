@@ -35,7 +35,7 @@ jobs:
           if-no-files-found: warn
 
   android:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -44,8 +44,10 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Ensure Android API 35 is installed
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Verify preinstalled Android API 35
+        run: |
+          test -d "$ANDROID_HOME/platforms/android-35"
+          test -d "$ANDROID_HOME/build-tools/35.0.0"
       - name: Android debug build and JVM tests
         working-directory: android
         run: bash ./gradlew --no-daemon -PeasytradeApiBaseUrl=http://10.0.2.2:8081 assembleDebug testDebugUnitTest assembleDebugAndroidTest
